@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>Deudas</title>
+<meta name="theme-color" content="#0b0f1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Deudas">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/styles.css">
+<script>
+(function () {
+  try {
+    var raw = localStorage.getItem('dd_pin_v1');
+    var cfg = raw ? JSON.parse(raw) : null;
+    if (cfg && cfg.enabled && cfg.hash) document.documentElement.classList.add('locked-boot');
+    var meta = localStorage.getItem('dd_meta_v1');
+    var m = meta ? JSON.parse(meta) : null;
+    if (m && m.tema && m.tema !== 'auto') document.documentElement.setAttribute('data-theme', m.tema);
+  } catch (e) {}
+})();
+</script>
+</head>
+<body>
+<div id="app" class="hidden">
+
+  <header class="topbar">
+    <div class="topbar-row">
+      <h1 id="topTitle">Deudas</h1>
+      <button id="btnRefresh" class="icon-btn" aria-label="Actualizar">↻</button>
+    </div>
+    <p id="syncStatus" class="sync-status"></p>
+  </header>
+
+  <main id="views">
+
+    <!-- ============ DEBO (deudas donde soy el asignado, pendientes) ============ -->
+    <section id="view-debo" class="view">
+      <div id="deboList" class="deuda-list"></div>
+    </section>
+
+    <!-- ============ ME DEBEN (deudas donde soy el creador, pendientes) ============ -->
+    <section id="view-medeben" class="view hidden">
+      <div id="medebenList" class="deuda-list"></div>
+    </section>
+
+    <!-- ============ HISTORIAL (deudas saldadas) ============ -->
+    <section id="view-historial" class="view hidden">
+      <div id="historialList" class="deuda-list"></div>
+    </section>
+
+    <!-- ============ AJUSTES ============ -->
+    <section id="view-ajustes" class="view hidden">
+      <div class="section-block">
+        <h2>Cuenta</h2>
+        <p class="muted" id="cuentaInfo"></p>
+        <button id="btnLogout" class="btn btn-secondary full">Cerrar sesión</button>
+      </div>
+      <div class="section-block hidden" id="usuariosBlock">
+        <h2>Usuarios de la familia</h2>
+        <div id="usuariosList" class="maestro-list"></div>
+        <button id="btnCrearUsuario" class="btn btn-secondary full">+ Crear usuario nuevo</button>
+      </div>
+      <div class="section-block">
+        <h2>Apariencia</h2>
+        <div class="theme-grid" id="themeGrid">
+          <button class="theme-swatch" data-tema="auto"><span class="swatch-dot swatch-auto"></span>Automático</button>
+          <button class="theme-swatch" data-tema="light"><span class="swatch-dot swatch-light"></span>Claro</button>
+          <button class="theme-swatch" data-tema="dark"><span class="swatch-dot swatch-dark"></span>Oscuro</button>
+        </div>
+      </div>
+      <div class="section-block">
+        <h2>Seguridad</h2>
+        <p class="muted">El PIN / Face ID solo agiliza volver a entrar en este dispositivo — la cuenta real sigue protegida por tu usuario y clave.</p>
+        <p class="muted" id="lockStatusText">Bloqueo con PIN desactivado.</p>
+        <button id="btnConfigurarPin" class="btn btn-secondary full">Activar bloqueo con PIN (4 dígitos)</button>
+        <button id="btnCambiarPin" class="btn btn-secondary full hidden">Cambiar PIN</button>
+        <button id="btnDesactivarPin" class="btn btn-secondary full hidden">Desactivar bloqueo con PIN</button>
+        <p class="muted" id="bioStatusText" style="margin-top:14px"></p>
+        <button id="btnActivarBio" class="btn btn-secondary full hidden">Activar Face ID / Touch ID</button>
+        <button id="btnDesactivarBio" class="btn btn-secondary full hidden">Desactivar Face ID / Touch ID</button>
+      </div>
+      <div class="section-block">
+        <h2>Acerca de</h2>
+        <p class="muted">Deudas — cada deuda es privada entre quien la crea y a quien se la asigna. Los datos se guardan en un repositorio de GitHub privado. Sincronización manual con el botón ↻.</p>
+      </div>
+    </section>
+
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab-btn active" data-tab="debo">
+      <span class="tab-icon">💸</span><span>Debo</span>
+      <span class="tab-badge hidden" id="badgeDebo">0</span>
+    </button>
+    <button class="tab-btn" data-tab="medeben">
+      <span class="tab-icon">📤</span><span>Me deben</span>
+    </button>
+    <button class="tab-btn" data-tab="historial">
+      <span class="tab-icon">🗂</span><span>Historial</span>
+    </button>
+    <button class="tab-btn" data-tab="ajustes">
+      <span class="tab-icon">⚙</span><span>Ajustes</span>
+    </button>
+  </nav>
+
+  <button id="fab" class="fab" aria-label="Nueva deuda">+</button>
+
+</div>
+
+<!-- ============ LOGIN ============ -->
+<div id="loginScreen" class="login-screen">
+  <div class="login-box">
+    <div class="login-icon">💰</div>
+    <h2>Deudas</h2>
+    <p class="muted">Ingresa con tu cuenta familiar</p>
+    <div class="form-group">
+      <label>Usuario</label>
+      <input type="text" id="loginUsername" autocomplete="username" autocapitalize="none" autocorrect="off">
+    </div>
+    <div class="form-group">
+      <label>Clave</label>
+      <input type="password" id="loginPassword" autocomplete="current-password">
+    </div>
+    <p id="loginError" class="lock-error hidden"></p>
+    <button class="btn btn-primary full" id="btnLogin">Entrar</button>
+    <p class="muted login-hint">Las cuentas las crea el administrador de la familia — pídele que te cree usuario y clave.</p>
+  </div>
+</div>
+
+<!-- ============ BLOQUEO CON PIN / FACE ID ============ -->
+<div id="lockOverlay" class="lock-overlay">
+  <div class="lock-box">
+    <div class="lock-icon">🔒</div>
+    <h2>Deudas</h2>
+    <p class="muted" id="lockSubtitle">Ingresa tu PIN para continuar</p>
+    <button class="btn btn-primary full" id="btnUsarFaceId" style="display:none">🔓 Usar Face ID / Touch ID</button>
+    <div id="lockPinSection">
+      <input type="password" id="lockPinInput" class="lock-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="••••">
+      <p id="lockError" class="lock-error hidden">PIN incorrecto, intenta de nuevo.</p>
+      <button class="btn btn-secondary full" id="btnLockUnlock">Desbloquear con PIN</button>
+    </div>
+    <button class="btn btn-text full" id="btnLockForgot">Cerrar sesión</button>
+  </div>
+</div>
+
+<!-- ============ OVERLAY DE CARGA (bloquea la pantalla al guardar) ============ -->
+<div id="loadingOverlay" class="loading-overlay hidden">
+  <div class="spinner"></div>
+</div>
+
+<!-- ============ VISOR DE IMAGEN ============ -->
+<div id="imageViewer" class="image-viewer hidden">
+  <button id="btnCloseViewer" class="icon-btn viewer-close" aria-label="Cerrar">✕</button>
+  <img id="viewerImg" src="" alt="">
+</div>
+
+<!-- ============ SHEET / MODAL ============ -->
+<div id="sheetOverlay" class="sheet-overlay hidden">
+  <div class="sheet" id="sheet">
+    <div class="sheet-handle"></div>
+    <div id="sheetContent"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="js/core.js"></script>
+<script src="js/session.js"></script>
+<script src="js/api.js"></script>
+<script src="js/photos.js"></script>
+<script src="js/lock.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,304 @@
+// index.js — router del Worker. Único backend de la app: valida usuario/clave, emite
+// tokens de sesión y es el único que le habla a la API de GitHub (el token de GitHub
+// nunca llega al navegador). Ver README.md para desplegar y configurar secretos.
+
+import { hashPassword, verifyPassword, signToken, verifyToken } from './auth.js';
+import { getJsonFile, updateJsonFile, getBinaryFile, putBinaryFile, deleteFileBestEffort } from './github.js';
+import { jsonResponse, errorResponse, corsHeaders } from './cors.js';
+
+const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 días
+
+export default {
+  async fetch(request, env) {
+    const { pathname } = new URL(request.url);
+    const method = request.method;
+
+    if (method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(env) });
+
+    try {
+      if (pathname === '/api/auth/login' && method === 'POST') return await handleLogin(request, env);
+      if (pathname === '/api/auth/logout' && method === 'POST') return jsonResponse({}, 200, env);
+      if (pathname === '/api/auth/me' && method === 'GET') return await withAuth(request, env, (u) => handleMe(u, env));
+
+      if (pathname === '/api/users' && method === 'POST') return await handleCreateUser(request, env);
+      if (pathname === '/api/users/list' && method === 'GET') return await withAuth(request, env, () => handleListUsers(env));
+      {
+        const m = pathname.match(/^\/api\/users\/([^/]+)$/);
+        if (m && method === 'PATCH') {
+          const targetUsername = decodeURIComponent(m[1]);
+          return await withAuth(request, env, (u) => handleUpdateUser(request, env, u, targetUsername));
+        }
+      }
+
+      if (pathname === '/api/debts' && method === 'GET') return await withAuth(request, env, (u) => handleListDebts(u, env));
+      if (pathname === '/api/debts' && method === 'POST') return await withAuth(request, env, (u) => handleCreateDebt(request, env, u));
+      {
+        const m = pathname.match(/^\/api\/debts\/([^/]+)$/);
+        if (m && method === 'PATCH') return await withAuth(request, env, (u) => handleUpdateDebt(request, env, u, m[1]));
+        if (m && method === 'DELETE') return await withAuth(request, env, (u) => handleDeleteDebt(env, u, m[1]));
+      }
+      {
+        const m = pathname.match(/^\/api\/debts\/([^/]+)\/pagar$/);
+        if (m && method === 'PATCH') return await withAuth(request, env, (u) => handlePayDebt(request, env, u, m[1]));
+      }
+      {
+        const m = pathname.match(/^\/api\/debts\/([^/]+)\/visto$/);
+        if (m && method === 'PATCH') return await withAuth(request, env, (u) => handleMarkSeen(env, u, m[1]));
+      }
+      {
+        const m = pathname.match(/^\/api\/images\/([^/]+)$/);
+        if (m && method === 'GET') return await withAuth(request, env, (u) => handleGetImage(env, u, decodeURIComponent(m[1])));
+      }
+
+      return errorResponse('No encontrado', 404, env);
+    } catch (e) {
+      console.error(e);
+      const status = e.status && e.status < 500 ? e.status : 500;
+      return errorResponse(status < 500 ? e.message : 'Error interno del servidor', status, env);
+    }
+  },
+};
+
+async function withAuth(request, env, handler) {
+  const authHeader = request.headers.get('Authorization') || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+  const payload = token ? await verifyToken(token, env.JWT_SECRET) : null;
+  if (!payload || !payload.username) return errorResponse('No autorizado', 401, env);
+  return handler({ username: payload.username, isAdmin: !!payload.isAdmin });
+}
+
+function bizError(message, status) {
+  return Object.assign(new Error(message), { status });
+}
+
+// ---------- Auth ----------
+async function handleLogin(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const { username, password } = body;
+  if (!username || !password) return errorResponse('Falta usuario o clave', 400, env);
+
+  const { data: users } = await getJsonFile(env, 'users.json', []);
+  const user = users.find((u) => u.username === username);
+  if (!user || !(await verifyPassword(password, user.passwordHash))) {
+    return errorResponse('Usuario o clave incorrectos', 401, env);
+  }
+
+  const expiresAt = Date.now() + TOKEN_TTL_MS;
+  const token = await signToken({ username: user.username, isAdmin: user.isAdmin, exp: expiresAt }, env.JWT_SECRET);
+  return jsonResponse({
+    token, expiresAt,
+    user: { username: user.username, displayName: user.displayName, isAdmin: user.isAdmin },
+  }, 200, env);
+}
+
+async function handleMe(authUser, env) {
+  const { data: users } = await getJsonFile(env, 'users.json', []);
+  const u = users.find((x) => x.username === authUser.username);
+  if (!u) return errorResponse('Usuario no encontrado', 404, env);
+  return jsonResponse({ username: u.username, displayName: u.displayName, isAdmin: u.isAdmin }, 200, env);
+}
+
+// ---------- Usuarios ----------
+async function handleCreateUser(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const { username, password, displayName } = body;
+  if (!username || !password) return errorResponse('Falta usuario o clave', 400, env);
+  if (!/^[a-z0-9_.-]{3,30}$/i.test(username)) {
+    return errorResponse('El usuario solo puede tener letras, números, puntos, guiones y guion bajo (3 a 30 caracteres)', 400, env);
+  }
+  if (String(password).length < 4) return errorResponse('La clave debe tener al menos 4 caracteres', 400, env);
+
+  // Arranque: si aún no existe ningún usuario, este será el admin — se autoriza con el
+  // secreto de arranque en vez de una sesión (todavía no puede existir ninguna).
+  const { data: existingUsers } = await getJsonFile(env, 'users.json', []);
+  if (existingUsers.length === 0) {
+    const adminSecret = request.headers.get('X-Admin-Secret');
+    if (!adminSecret || adminSecret !== env.BOOTSTRAP_ADMIN_SECRET) {
+      return errorResponse('Se requiere el secreto de arranque para crear el primer usuario (admin)', 401, env);
+    }
+  } else {
+    const authHeader = request.headers.get('Authorization') || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const payload = token ? await verifyToken(token, env.JWT_SECRET) : null;
+    if (!payload || !payload.isAdmin) return errorResponse('Solo el administrador puede crear usuarios', 403, env);
+  }
+
+  const passwordHash = await hashPassword(password);
+  let created;
+  await updateJsonFile(env, 'users.json', (users) => {
+    if (users.some((u) => u.username === username)) throw bizError('Ese usuario ya existe', 409);
+    created = { username, passwordHash, displayName: displayName || username, isAdmin: users.length === 0, createdAt: new Date().toISOString() };
+    users.push(created);
+  }, `Crear usuario ${username}`);
+
+  return jsonResponse({ user: { username: created.username, displayName: created.displayName, isAdmin: created.isAdmin } }, 201, env);
+}
+
+async function handleUpdateUser(request, env, authUser, targetUsername) {
+  if (!authUser.isAdmin) return errorResponse('Solo el administrador puede editar usuarios', 403, env);
+  const body = await request.json().catch(() => ({}));
+  const { newUsername, newPassword, newDisplayName } = body;
+  if (!newUsername && !newPassword && !newDisplayName) return errorResponse('No hay cambios para guardar', 400, env);
+  if (newUsername && !/^[a-z0-9_.-]{3,30}$/i.test(newUsername)) {
+    return errorResponse('El usuario solo puede tener letras, números, puntos, guiones y guion bajo (3 a 30 caracteres)', 400, env);
+  }
+
+  const newPasswordHash = newPassword ? await hashPassword(newPassword) : null;
+  let oldUsername = null, updatedUser = null;
+  await updateJsonFile(env, 'users.json', (users) => {
+    const idx = users.findIndex((u) => u.username === targetUsername);
+    if (idx < 0) throw bizError('Usuario no encontrado', 404);
+    oldUsername = users[idx].username;
+    if (newUsername && newUsername !== oldUsername) {
+      if (users.some((u) => u.username === newUsername)) throw bizError('Ese usuario ya existe', 409);
+      users[idx].username = newUsername;
+    }
+    if (newPasswordHash) users[idx].passwordHash = newPasswordHash;
+    if (newDisplayName) users[idx].displayName = newDisplayName;
+    updatedUser = users[idx];
+  }, `Editar usuario ${targetUsername}`);
+
+  // Si cambió el nombre de usuario, propagarlo a las deudas existentes (creador/asignado).
+  if (newUsername && newUsername !== oldUsername) {
+    await updateJsonFile(env, 'debts.json', (debts) => {
+      debts.forEach((d) => {
+        if (d.creator === oldUsername) d.creator = newUsername;
+        if (d.assignee === oldUsername) d.assignee = newUsername;
+      });
+    }, `Renombrar ${oldUsername} -> ${newUsername} en deudas`);
+  }
+
+  return jsonResponse({ user: { username: updatedUser.username, displayName: updatedUser.displayName, isAdmin: updatedUser.isAdmin } }, 200, env);
+}
+
+async function handleListUsers(env) {
+  const { data: users } = await getJsonFile(env, 'users.json', []);
+  return jsonResponse({ users: users.map((u) => ({ username: u.username, displayName: u.displayName })) }, 200, env);
+}
+
+// ---------- Deudas ----------
+async function handleListDebts(authUser, env) {
+  const { data: debts } = await getJsonFile(env, 'debts.json', []);
+  const mine = debts.filter((d) => d.creator === authUser.username || d.assignee === authUser.username);
+  return jsonResponse({ debts: mine }, 200, env);
+}
+
+async function handleCreateDebt(request, env, authUser) {
+  const body = await request.json().catch(() => ({}));
+  const { description, amount, assignee, proofImage } = body;
+  if (!description || typeof description !== 'string' || !description.trim()) return errorResponse('Falta descripción', 400, env);
+  const amountNum = Number(amount);
+  if (!amountNum || amountNum <= 0) return errorResponse('Monto inválido', 400, env);
+  if (!assignee) return errorResponse('Falta el usuario asignado', 400, env);
+  if (assignee === authUser.username) return errorResponse('No puedes asignarte una deuda a ti mismo', 400, env);
+
+  const { data: users } = await getJsonFile(env, 'users.json', []);
+  if (!users.some((u) => u.username === assignee)) return errorResponse('El usuario asignado no existe', 400, env);
+
+  const id = crypto.randomUUID();
+  let proofImageRef = null;
+  if (proofImage && proofImage.dataBase64) {
+    await putBinaryFile(env, `images/${id}_proof.jpg`, proofImage.dataBase64, `Comprobante deuda ${id}`);
+    proofImageRef = { id: `${id}_proof`, filename: proofImage.filename || 'comprobante.jpg' };
+  }
+
+  const debt = {
+    id, description: description.trim(), amount: amountNum,
+    creator: authUser.username, assignee,
+    createdAt: new Date().toISOString(),
+    proofImage: proofImageRef,
+    status: 'pending', paidAt: null, voucherImage: null, seenByAssignee: false,
+  };
+
+  await updateJsonFile(env, 'debts.json', (debts) => { debts.push(debt); }, `Crear deuda ${id}`);
+  return jsonResponse({ debt }, 201, env);
+}
+
+async function handleUpdateDebt(request, env, authUser, debtId) {
+  const body = await request.json().catch(() => ({}));
+  let updated;
+  await updateJsonFile(env, 'debts.json', (debts) => {
+    const d = debts.find((x) => x.id === debtId);
+    if (!d) throw bizError('Deuda no encontrada', 404);
+    if (d.creator !== authUser.username) throw bizError('Solo quien creó la deuda puede editarla', 403);
+    if (d.status !== 'pending') throw bizError('Ya no se puede editar una deuda saldada', 400);
+    if (body.description && String(body.description).trim()) d.description = String(body.description).trim();
+    if (body.amount !== undefined) {
+      const n = Number(body.amount);
+      if (!n || n <= 0) throw bizError('Monto inválido', 400);
+      d.amount = n;
+    }
+    updated = d;
+  }, `Editar deuda ${debtId}`);
+  return jsonResponse({ debt: updated }, 200, env);
+}
+
+async function handleDeleteDebt(env, authUser, debtId) {
+  let removed;
+  await updateJsonFile(env, 'debts.json', (debts) => {
+    const idx = debts.findIndex((x) => x.id === debtId);
+    if (idx < 0) throw bizError('Deuda no encontrada', 404);
+    const d = debts[idx];
+    if (d.creator !== authUser.username) throw bizError('Solo quien creó la deuda puede cancelarla', 403);
+    if (d.status !== 'pending') throw bizError('Ya no se puede cancelar una deuda saldada', 400);
+    removed = d;
+    debts.splice(idx, 1);
+  }, `Cancelar deuda ${debtId}`);
+
+  if (removed && removed.proofImage) await deleteFileBestEffort(env, `images/${removed.proofImage.id}.jpg`);
+  return jsonResponse({}, 200, env);
+}
+
+async function handlePayDebt(request, env, authUser, debtId) {
+  const body = await request.json().catch(() => ({}));
+  const paidAt = body.paidAt || new Date().toISOString().slice(0, 10);
+
+  let voucherImageRef = null;
+  if (body.voucherImage && body.voucherImage.dataBase64) {
+    await putBinaryFile(env, `images/${debtId}_voucher.jpg`, body.voucherImage.dataBase64, `Voucher pago deuda ${debtId}`);
+    voucherImageRef = { id: `${debtId}_voucher`, filename: body.voucherImage.filename || 'voucher.jpg' };
+  }
+
+  let updated;
+  await updateJsonFile(env, 'debts.json', (debts) => {
+    const d = debts.find((x) => x.id === debtId);
+    if (!d) throw bizError('Deuda no encontrada', 404);
+    if (d.assignee !== authUser.username) throw bizError('Solo la persona asignada puede marcarla como pagada', 403);
+    if (d.status !== 'pending') throw bizError('Esta deuda ya está saldada', 400);
+    d.status = 'paid';
+    d.paidAt = paidAt;
+    d.voucherImage = voucherImageRef;
+    updated = d;
+  }, `Pagar deuda ${debtId}`);
+
+  return jsonResponse({ debt: updated }, 200, env);
+}
+
+async function handleMarkSeen(env, authUser, debtId) {
+  let updated;
+  await updateJsonFile(env, 'debts.json', (debts) => {
+    const d = debts.find((x) => x.id === debtId);
+    if (!d) throw bizError('Deuda no encontrada', 404);
+    if (d.assignee !== authUser.username) throw bizError('No autorizado', 403);
+    if (!d.seenByAssignee) d.seenByAssignee = true;
+    updated = d;
+  }, `Marcar vista deuda ${debtId}`);
+  return jsonResponse({ debt: updated }, 200, env);
+}
+
+// ---------- Imágenes ----------
+async function handleGetImage(env, authUser, imageId) {
+  const lastUnderscore = imageId.lastIndexOf('_');
+  const suffix = lastUnderscore >= 0 ? imageId.slice(lastUnderscore + 1) : '';
+  if (!['proof', 'voucher'].includes(suffix)) return errorResponse('Imagen inválida', 400, env);
+  const debtId = imageId.slice(0, lastUnderscore);
+
+  const { data: debts } = await getJsonFile(env, 'debts.json', []);
+  const d = debts.find((x) => x.id === debtId);
+  if (!d || (d.creator !== authUser.username && d.assignee !== authUser.username)) {
+    return errorResponse('No autorizado', 403, env);
+  }
+  const file = await getBinaryFile(env, `images/${imageId}.jpg`);
+  if (!file) return errorResponse('Imagen no encontrada', 404, env);
+  return jsonResponse({ dataBase64: file.base64, mimeType: 'image/jpeg' }, 200, env);
+}
