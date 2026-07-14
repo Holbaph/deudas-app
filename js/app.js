@@ -196,7 +196,8 @@ function wireNav() {
 }
 
 // ---------- Panel de notificaciones (esquina superior derecha) ----------
-function openNotificacionesSheet() {
+async function openNotificacionesSheet() {
+  await refreshDebts(); // pide lo último antes de mostrar el panel, no confía solo en la caché
   const me = Session.username();
   const usuarios = Cache.getUsers();
   const nombreDe = (u) => (usuarios.find((x) => x.username === u) || {}).displayName || u;
@@ -241,26 +242,27 @@ function openNotificacionesSheet() {
 // significa: refrescar solo mientras la pestaña/app está visible, cada cierto intervalo,
 // más un refresco inmediato al volver a primer plano (desbloquear el celular, volver de
 // otra app). Nunca corre con la app cerrada o el celular bloqueado.
-const AUTO_REFRESH_MS = 30000;
+//
+// En el celular, un setInterval "de fondo" es poco confiable: el navegador lo pausa o
+// lo espacia mucho para ahorrar batería apenas la pantalla se atenúa o el usuario deja
+// de tocar la pantalla, aunque la app siga técnicamente abierta. Por eso NO dependemos
+// solo del timer: también se refresca cada vez que la app vuelve a primer plano
+// (visibilitychange/focus/pageshow) y cada vez que se cambia de pestaña (switchTab).
+const AUTO_REFRESH_MS = 15000;
+
+function puedeAutoRefrescar() {
+  return Session.isValid() && !document.getElementById('lockOverlay').classList.contains('visible');
+}
+
 function startAutoRefresh() {
   setInterval(() => {
-    if (document.visibilityState === 'visible' && Session.isValid() && document.getElementById('lockOverlay').classList.contains('visible') === false) {
-      refreshDebts();
-      refreshUsers();
-    }
+    if (document.visibilityState === 'visible' && puedeAutoRefrescar()) silentRefreshIfStale();
   }, AUTO_REFRESH_MS);
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && Session.isValid() && !document.getElementById('lockOverlay').classList.contains('visible')) {
-      refreshDebts();
-      refreshUsers();
-    }
-  });
-  window.addEventListener('focus', () => {
-    if (Session.isValid() && !document.getElementById('lockOverlay').classList.contains('visible')) {
-      refreshDebts();
-      refreshUsers();
-    }
+  ['visibilitychange', 'focus', 'pageshow'].forEach((evento) => {
+    (evento === 'visibilitychange' ? document : window).addEventListener(evento, () => {
+      if (document.visibilityState === 'visible' && puedeAutoRefrescar()) silentRefreshIfStale();
+    });
   });
 }
 
@@ -276,8 +278,19 @@ function switchTab(tab) {
   document.getElementById('fab').classList.toggle('hidden', tab === 'ajustes');
 
   if (tab === 'ajustes') renderAjustes();
-  else renderTabs();
+  else { renderTabs(); silentRefreshIfStale(); }
   updateSyncStatus();
+}
+
+// Refresca en segundo plano (sin overlay ni toast) al cambiar de pestaña, pero sin
+// pasarse pidiéndole datos al servidor si el usuario está tocando las pestañas seguido.
+let lastSilentRefresh = 0;
+function silentRefreshIfStale() {
+  const now = Date.now();
+  if (now - lastSilentRefresh < 5000) return;
+  lastSilentRefresh = now;
+  refreshDebts();
+  refreshUsers();
 }
 
 function updateSyncStatus() {
