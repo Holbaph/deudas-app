@@ -126,6 +126,7 @@ body {
 .sync-status { margin: 4px 0 0; font-size: 11.5px; color: var(--text-muted); }
 
 .icon-btn {
+  position: relative;
   border: none;
   background: transparent;
   color: var(--accent);
@@ -139,6 +140,24 @@ body {
 }
 .icon-btn:active { background: var(--border); }
 .icon-btn.hidden { display: none; visibility: hidden; }
+
+.icon-badge {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  background: var(--red);
+  color: white;
+  font-size: 10px;
+  font-weight: 700;
+  min-width: 15px;
+  height: 15px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 3px;
+  line-height: 1;
+}
 
 main#views {
   flex: 1;

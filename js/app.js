@@ -170,6 +170,7 @@ async function startApp() {
     wireSheetOverlay();
     wireImageViewer();
     wireAjustesEstaticos();
+    startAutoRefresh();
   }
   switchTab('debo');
   try {
@@ -189,6 +190,76 @@ function wireNav() {
   });
   document.getElementById('btnRefresh').addEventListener('click', doRefresh);
   document.getElementById('fab').addEventListener('click', openCrearDeudaSheet);
+  document.getElementById('btnNotificaciones').addEventListener('click', openNotificacionesSheet);
+}
+
+// ---------- Panel de notificaciones (esquina superior derecha) ----------
+function openNotificacionesSheet() {
+  const me = Session.username();
+  const usuarios = Cache.getUsers();
+  const nombreDe = (u) => (usuarios.find((x) => x.username === u) || {}).displayName || u;
+  const nuevas = misDeudas()
+    .filter((d) => d.assignee === me && d.status === 'pending' && !d.seenByAssignee)
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+
+  if (!nuevas.length) {
+    openSheet(`
+      <h2>Notificaciones</h2>
+      <div class="empty-state">No tienes deudas nuevas pendientes. 🎉</div>
+      <div class="sheet-actions"><button class="btn btn-secondary full" onclick="closeSheet()">Cerrar</button></div>
+    `);
+    return;
+  }
+
+  openSheet(`
+    <h2>Notificaciones</h2>
+    <div class="deuda-list">
+      ${nuevas.map((d) => `
+        <button class="deuda-card deuda-nueva" data-id="${d.id}">
+          <span class="deuda-card-icon">💸</span>
+          <span class="card-main">
+            <span class="card-title">${Utils.escapeHtml(d.description)}</span>
+            <span class="card-sub">Le debes a ${Utils.escapeHtml(nombreDe(d.creator))} · ${Utils.timeAgo(d.createdAt)}</span>
+          </span>
+          <span class="deuda-monto">${Utils.formatMonto(d.amount)}</span>
+        </button>
+      `).join('')}
+    </div>
+    <div class="sheet-actions" style="margin-top:14px">
+      <button class="btn btn-secondary full" onclick="closeSheet()">Cerrar</button>
+    </div>
+  `);
+  document.querySelectorAll('#sheetContent .deuda-card').forEach((btn) => {
+    btn.addEventListener('click', () => { closeSheet(); switchTab('debo'); abrirDetalleDeuda(btn.dataset.id); });
+  });
+}
+
+// ---------- Auto-actualización en segundo plano ----------
+// No hay push real (base = GitHub + Worker sin websockets), así que "tiempo real" acá
+// significa: refrescar solo mientras la pestaña/app está visible, cada cierto intervalo,
+// más un refresco inmediato al volver a primer plano (desbloquear el celular, volver de
+// otra app). Nunca corre con la app cerrada o el celular bloqueado.
+const AUTO_REFRESH_MS = 30000;
+function startAutoRefresh() {
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && Session.isValid() && document.getElementById('lockOverlay').classList.contains('visible') === false) {
+      refreshDebts();
+      refreshUsers();
+    }
+  }, AUTO_REFRESH_MS);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Session.isValid() && !document.getElementById('lockOverlay').classList.contains('visible')) {
+      refreshDebts();
+      refreshUsers();
+    }
+  });
+  window.addEventListener('focus', () => {
+    if (Session.isValid() && !document.getElementById('lockOverlay').classList.contains('visible')) {
+      refreshDebts();
+      refreshUsers();
+    }
+  });
 }
 
 function switchTab(tab) {
@@ -260,6 +331,10 @@ function renderTabs() {
   const badge = document.getElementById('badgeDebo');
   if (nuevas > 0) { badge.textContent = nuevas; badge.classList.remove('hidden'); }
   else badge.classList.add('hidden');
+
+  const badgeNotif = document.getElementById('badgeNotificaciones');
+  if (nuevas > 0) { badgeNotif.textContent = nuevas > 9 ? '9+' : nuevas; badgeNotif.classList.remove('hidden'); }
+  else badgeNotif.classList.add('hidden');
 
   renderDebtList('deboList', debo, 'debo');
   renderDebtList('medebenList', meDeben, 'medeben');

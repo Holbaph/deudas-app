@@ -1,7 +1,7 @@
 // Service worker — cachea el shell de la app para que funcione offline (solo lecturas
 // cacheadas). Las llamadas al Worker (API cross-origin) se dejan pasar sin interceptar:
 // las maneja explícitamente api.js/core.js, no la caché del service worker.
-const CACHE_NAME = 'deudas-v2';
+const CACHE_NAME = 'deudas-v3';
 const ASSETS = [
   './',
   './index.html',
