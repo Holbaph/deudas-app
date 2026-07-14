@@ -23,6 +23,8 @@
     var m = meta ? JSON.parse(meta) : null;
     if (m && m.tema && m.tema !== 'auto') document.documentElement.setAttribute('data-theme', m.tema);
     document.documentElement.setAttribute('data-accent', (m && m.acento) || 'azul');
+    if (m && m.tono && m.tono !== 'neutro') document.documentElement.setAttribute('data-bgtone', m.tono);
+    if (m && m.fuente && m.fuente !== 'sistema') document.documentElement.setAttribute('data-font', m.fuente);
   } catch (e) {}
 })();
 </script>
@@ -84,6 +86,23 @@
           <button class="theme-swatch" data-acento="borgona"><span class="swatch-dot" style="background:#b8394f"></span>Borgoña</button>
           <button class="theme-swatch" data-acento="celeste"><span class="swatch-dot" style="background:#32ade6"></span>Celeste</button>
           <button class="theme-swatch" data-acento="ambar"><span class="swatch-dot" style="background:#d1922f"></span>Ámbar</button>
+        </div>
+      </div>
+      <div class="section-block">
+        <h2>Tono de fondo</h2>
+        <div class="theme-grid" id="bgtoneGrid">
+          <button class="theme-swatch" data-tono="neutro"><span class="swatch-dot" style="background:#9a9aa2"></span>Neutro</button>
+          <button class="theme-swatch" data-tono="grafito"><span class="swatch-dot" style="background:#5e6472"></span>Grafito</button>
+          <button class="theme-swatch" data-tono="calido"><span class="swatch-dot" style="background:#c9a06a"></span>Cálido</button>
+          <button class="theme-swatch" data-tono="azulado"><span class="swatch-dot" style="background:#6fa8d8"></span>Azulado</button>
+        </div>
+      </div>
+      <div class="section-block">
+        <h2>Tipografía</h2>
+        <div class="theme-grid" id="fontGrid">
+          <button class="theme-swatch" data-fuente="sistema" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">Aa<br>Sistema</button>
+          <button class="theme-swatch" data-fuente="redondeada" style="font-family:ui-rounded,'Segoe UI',Roboto,sans-serif">Aa<br>Redondeada</button>
+          <button class="theme-swatch" data-fuente="tecnica" style="font-family:ui-monospace,'Cascadia Code',Consolas,monospace">Aa<br>Técnica</button>
         </div>
       </div>
       <div class="section-block">

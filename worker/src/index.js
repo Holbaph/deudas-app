@@ -186,13 +186,18 @@ async function handleListDebts(authUser, env) {
 
 async function handleCreateDebt(request, env, authUser) {
   const body = await request.json().catch(() => ({}));
-  const { description, amount, counterparty, role, proofImage } = body;
+  const { description, amount, counterparty, role, installments, proofImage } = body;
   if (!description || typeof description !== 'string' || !description.trim()) return errorResponse('Falta descripción', 400, env);
   const amountNum = Number(amount);
   if (!amountNum || amountNum <= 0) return errorResponse('Monto inválido', 400, env);
   if (!counterparty) return errorResponse('Falta el otro usuario', 400, env);
   if (counterparty === authUser.username) return errorResponse('No puedes elegirte a ti mismo', 400, env);
   if (role !== 'acreedor' && role !== 'deudor') return errorResponse('Falta indicar quién le presta a quién', 400, env);
+  let installmentsNum = null;
+  if (installments !== undefined && installments !== null) {
+    installmentsNum = Number(installments);
+    if (!Number.isInteger(installmentsNum) || installmentsNum < 2) return errorResponse('El número de cuotas debe ser un entero de 2 o más', 400, env);
+  }
 
   const { data: users } = await getJsonFile(env, 'users.json', []);
   if (!users.some((u) => u.username === counterparty)) return errorResponse('Ese usuario no existe', 400, env);
@@ -210,7 +215,7 @@ async function handleCreateDebt(request, env, authUser) {
   }
 
   const debt = {
-    id, description: description.trim(), amount: amountNum,
+    id, description: description.trim(), amount: amountNum, installments: installmentsNum,
     creator, assignee, recordedBy: authUser.username,
     createdAt: new Date().toISOString(),
     proofImage: proofImageRef,
@@ -235,6 +240,15 @@ async function handleUpdateDebt(request, env, authUser, debtId) {
       if (!n || n <= 0) throw bizError('Monto inválido', 400);
       d.amount = n;
     }
+    if (body.installments !== undefined) {
+      if (body.installments === null) {
+        d.installments = null;
+      } else {
+        const n = Number(body.installments);
+        if (!Number.isInteger(n) || n < 2) throw bizError('El número de cuotas debe ser un entero de 2 o más', 400);
+        d.installments = n;
+      }
+    }
     updated = d;
   }, `Editar deuda ${debtId}`);
   return jsonResponse({ debt: updated }, 200, env);
@@ -246,7 +260,9 @@ async function handleDeleteDebt(env, authUser, debtId) {
     const idx = debts.findIndex((x) => x.id === debtId);
     if (idx < 0) throw bizError('Deuda no encontrada', 404);
     const d = debts[idx];
-    if (d.recordedBy !== authUser.username) throw bizError('Solo quien registró la deuda puede cancelarla', 403);
+    // El admin puede cancelar cualquier deuda pendiente (ej. limpiar pruebas); el resto
+    // de los usuarios solo puede cancelar las que ellos mismos registraron.
+    if (d.recordedBy !== authUser.username && !authUser.isAdmin) throw bizError('Solo quien registró la deuda (o el admin) puede cancelarla', 403);
     if (d.status !== 'pending') throw bizError('Ya no se puede cancelar una deuda saldada', 400);
     removed = d;
     debts.splice(idx, 1);

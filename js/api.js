@@ -87,11 +87,11 @@ const Api = {
   listDebts() {
     return this._request('/api/debts');
   },
-  createDebt({ description, amount, counterparty, role, proofImage }) {
-    return this._request('/api/debts', { method: 'POST', body: { description, amount, counterparty, role, proofImage } });
+  createDebt({ description, amount, counterparty, role, installments, proofImage }) {
+    return this._request('/api/debts', { method: 'POST', body: { description, amount, counterparty, role, installments, proofImage } });
   },
-  updateDebt(debtId, { description, amount }) {
-    return this._request(`/api/debts/${debtId}`, { method: 'PATCH', body: { description, amount } });
+  updateDebt(debtId, { description, amount, installments }) {
+    return this._request(`/api/debts/${debtId}`, { method: 'PATCH', body: { description, amount, installments } });
   },
   deleteDebt(debtId) {
     return this._request(`/api/debts/${debtId}`, { method: 'DELETE' });

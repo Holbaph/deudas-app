@@ -15,6 +15,8 @@ function protegida() {
 function boot() {
   applyTheme(Cache.getMeta().tema || 'auto');
   applyAccent(Cache.getMeta().acento || 'azul');
+  applyBgTone(Cache.getMeta().tono || 'neutro');
+  applyFont(Cache.getMeta().fuente || 'sistema');
   wireLock();
   wireLogin();
   Api.onUnauthorized = forceLogout;
@@ -235,12 +237,13 @@ function renderDebtList(containerId, list, kind) {
       `${d.creator === Session.username() ? 'Le prestaste a' : 'Le debías a'} ${Utils.escapeHtml(contraparte)}`;
     const fecha = kind === 'historial' ? `Pagada el ${Utils.formatDate((d.paidAt || '').slice(0, 10))}` : Utils.timeAgo(d.createdAt);
     const esNueva = kind === 'debo' && !d.seenByAssignee;
+    const cuotasTxt = d.installments ? ` · En ${d.installments} cuotas` : '';
     return `
       <button class="deuda-card ${esNueva ? 'deuda-nueva' : ''}" data-id="${d.id}">
         <span class="deuda-card-icon">${kind === 'historial' ? '✅' : '💸'}</span>
         <span class="card-main">
           <span class="card-title">${Utils.escapeHtml(d.description)}</span>
-          <span class="card-sub">${label} · ${fecha}</span>
+          <span class="card-sub">${label} · ${fecha}${cuotasTxt}</span>
         </span>
         <span class="deuda-monto">${Utils.formatMonto(d.amount)}</span>
       </button>
@@ -262,10 +265,12 @@ async function abrirDetalleDeuda(debtId) {
   const nombreDe = (u) => (usuarios.find((x) => x.username === u) || {}).displayName || u;
   const soyAsignado = d.assignee === me;
   const soyQuienRegistro = d.recordedBy === me;
+  const puedoEditar = soyQuienRegistro;
+  const puedoCancelar = soyQuienRegistro || Session.isAdmin();
 
   openSheet(`
     <h2>${Utils.escapeHtml(d.description)}</h2>
-    <p class="muted">${Utils.formatMonto(d.amount)} · ${d.status === 'paid' ? 'Saldada' : 'Pendiente'}</p>
+    <p class="muted">${Utils.formatMonto(d.amount)} · ${d.status === 'paid' ? 'Saldada' : 'Pendiente'}${d.installments ? ` · En ${d.installments} cuotas` : ' · Pago único'}</p>
     <p class="muted">De <b>${Utils.escapeHtml(nombreDe(d.creator))}</b> a <b>${Utils.escapeHtml(nombreDe(d.assignee))}</b> · creada ${Utils.timeAgo(d.createdAt)}</p>
     ${d.proofImage ? `<p class="muted" style="margin-top:10px">Comprobante de compra</p><div class="imagen-grid imagen-grid-mini" id="detalleFotoComprobante"></div>` : ''}
     ${d.status === 'paid' ? `
@@ -274,8 +279,8 @@ async function abrirDetalleDeuda(debtId) {
     ` : ''}
     <div class="sheet-actions" style="margin-top:16px">
       ${d.status === 'pending' && soyAsignado ? '<button class="btn btn-primary full" id="fMarcarPagada">Marcar como pagada</button>' : ''}
-      ${d.status === 'pending' && soyQuienRegistro ? '<button class="btn btn-secondary full" id="fEditarDeuda">Editar</button>' : ''}
-      ${d.status === 'pending' && soyQuienRegistro ? '<button class="btn btn-danger full" id="fCancelarDeuda">Cancelar deuda</button>' : ''}
+      ${d.status === 'pending' && puedoEditar ? '<button class="btn btn-secondary full" id="fEditarDeuda">Editar</button>' : ''}
+      ${d.status === 'pending' && puedoCancelar ? '<button class="btn btn-danger full" id="fCancelarDeuda">Cancelar deuda</button>' : ''}
       <button class="btn btn-secondary full" onclick="closeSheet()">Cerrar</button>
     </div>
   `);
@@ -376,6 +381,17 @@ function openCrearDeudaSheet() {
       <select id="fDContraparte">${usuarios.map((u) => `<option value="${Utils.escapeHtml(u.username)}">${Utils.escapeHtml(u.displayName || u.username)}</option>`).join('')}</select>
     </div>
     <div class="form-group">
+      <label>Tipo de pago</label>
+      <div class="segmented" id="fDCuotasGroup">
+        <button type="button" class="segmented-btn active" data-tipo="unico">Pago único</button>
+        <button type="button" class="segmented-btn" data-tipo="cuotas">En cuotas</button>
+      </div>
+    </div>
+    <div class="form-group hidden" id="fDCuotasCantidadGroup">
+      <label>¿Cuántas cuotas?</label>
+      <input type="number" id="fDCuotasCantidad" inputmode="numeric" min="2" step="1" value="2">
+    </div>
+    <div class="form-group">
       <label>Foto de comprobante (opcional)</label>
       <button type="button" class="btn btn-secondary full" id="fDFotoBtn">📷 Elegir foto</button>
       <p class="muted" id="fDFotoNombre"></p>
@@ -392,6 +408,12 @@ function openCrearDeudaSheet() {
       document.getElementById('fDRolGroup').querySelectorAll('.segmented-btn').forEach((b) => b.classList.toggle('active', b === btn));
     });
   });
+  document.getElementById('fDCuotasGroup').querySelectorAll('.segmented-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById('fDCuotasGroup').querySelectorAll('.segmented-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      document.getElementById('fDCuotasCantidadGroup').classList.toggle('hidden', btn.dataset.tipo !== 'cuotas');
+    });
+  });
   document.getElementById('fDFotoBtn').addEventListener('click', () => document.getElementById('fDFotoInput').click());
   document.getElementById('fDFotoInput').addEventListener('change', (e) => {
     const file = e.target.files[0];
@@ -404,9 +426,12 @@ async function crearDeuda() {
   const description = document.getElementById('fDDesc').value.trim();
   const amount = Number(document.getElementById('fDMonto').value);
   const counterparty = document.getElementById('fDContraparte').value;
+  const esCuotas = document.querySelector('#fDCuotasGroup .segmented-btn.active').dataset.tipo === 'cuotas';
+  const installments = esCuotas ? Number(document.getElementById('fDCuotasCantidad').value) : null;
   if (!description) return showToast('Escribe una descripción');
   if (!amount || amount <= 0) return showToast('Ingresa un monto válido');
   if (!counterparty) return showToast('Elige con quién es la deuda');
+  if (esCuotas && (!Number.isInteger(installments) || installments < 2)) return showToast('El número de cuotas debe ser 2 o más');
 
   let proofImage;
   try {
@@ -415,7 +440,7 @@ async function crearDeuda() {
       const dataBase64 = await Photos.blobToBase64(compressed);
       proofImage = { filename: nuevaDeudaFoto.name || 'comprobante.jpg', mimeType: 'image/jpeg', dataBase64 };
     }
-    const res = await Api.createDebt({ description, amount, counterparty, role: nuevaDeudaRol, proofImage });
+    const res = await Api.createDebt({ description, amount, counterparty, role: nuevaDeudaRol, installments, proofImage });
     if (nuevaDeudaFoto && res.debt.proofImage) {
       const compressed = await Photos.compress(nuevaDeudaFoto);
       await Photos.cacheBlob(res.debt.proofImage.id, compressed);
@@ -428,22 +453,43 @@ async function crearDeuda() {
 
 // ---------- Editar deuda ----------
 function abrirEditarDeudaSheet(d) {
+  const esCuotasInicial = !!d.installments;
   openSheet(`
     <h2>Editar deuda</h2>
     <div class="form-group"><label>Descripción</label><input type="text" id="fEdDesc" value="${Utils.escapeHtml(d.description)}"></div>
     <div class="form-group"><label>Monto</label><input type="number" id="fEdMonto" inputmode="numeric" value="${d.amount}"></div>
+    <div class="form-group">
+      <label>Tipo de pago</label>
+      <div class="segmented" id="fEdCuotasGroup">
+        <button type="button" class="segmented-btn ${esCuotasInicial ? '' : 'active'}" data-tipo="unico">Pago único</button>
+        <button type="button" class="segmented-btn ${esCuotasInicial ? 'active' : ''}" data-tipo="cuotas">En cuotas</button>
+      </div>
+    </div>
+    <div class="form-group ${esCuotasInicial ? '' : 'hidden'}" id="fEdCuotasCantidadGroup">
+      <label>¿Cuántas cuotas?</label>
+      <input type="number" id="fEdCuotasCantidad" inputmode="numeric" min="2" step="1" value="${d.installments || 2}">
+    </div>
     <div class="sheet-actions">
       <button class="btn btn-primary full" id="fEdGuardar">Guardar cambios</button>
       <button class="btn btn-secondary full" onclick="closeSheet()">Cancelar</button>
     </div>
   `);
+  document.getElementById('fEdCuotasGroup').querySelectorAll('.segmented-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById('fEdCuotasGroup').querySelectorAll('.segmented-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      document.getElementById('fEdCuotasCantidadGroup').classList.toggle('hidden', btn.dataset.tipo !== 'cuotas');
+    });
+  });
   document.getElementById('fEdGuardar').addEventListener('click', async () => {
     const description = document.getElementById('fEdDesc').value.trim();
     const amount = Number(document.getElementById('fEdMonto').value);
+    const esCuotas = document.querySelector('#fEdCuotasGroup .segmented-btn.active').dataset.tipo === 'cuotas';
+    const installments = esCuotas ? Number(document.getElementById('fEdCuotasCantidad').value) : null;
     if (!description) return showToast('Escribe una descripción');
     if (!amount || amount <= 0) return showToast('Ingresa un monto válido');
+    if (esCuotas && (!Number.isInteger(installments) || installments < 2)) return showToast('El número de cuotas debe ser 2 o más');
     try {
-      await Api.updateDebt(d.id, { description, amount });
+      await Api.updateDebt(d.id, { description, amount, installments });
       closeSheet();
       showToast('Deuda actualizada');
       await refreshDebts();
@@ -551,6 +597,8 @@ function wireAjustesEstaticos() {
   document.getElementById('btnCrearUsuario').addEventListener('click', openCrearUsuarioSheet);
   wireThemeGrid();
   wireAccentGrid();
+  wireBgToneGrid();
+  wireFontGrid();
   wireLockButtons();
 }
 
@@ -664,6 +712,40 @@ function wireAccentGrid() {
   };
   grid.querySelectorAll('.theme-swatch').forEach((b) => {
     b.addEventListener('click', () => { applyAccent(b.dataset.acento); marcarActivo(); });
+  });
+  marcarActivo();
+}
+
+function applyBgTone(tono) {
+  if (tono === 'neutro') document.documentElement.removeAttribute('data-bgtone');
+  else document.documentElement.setAttribute('data-bgtone', tono);
+  Cache.setMeta({ tono });
+}
+function wireBgToneGrid() {
+  const grid = document.getElementById('bgtoneGrid');
+  const marcarActivo = () => {
+    const actual = Cache.getMeta().tono || 'neutro';
+    grid.querySelectorAll('.theme-swatch').forEach((b) => b.classList.toggle('active', b.dataset.tono === actual));
+  };
+  grid.querySelectorAll('.theme-swatch').forEach((b) => {
+    b.addEventListener('click', () => { applyBgTone(b.dataset.tono); marcarActivo(); });
+  });
+  marcarActivo();
+}
+
+function applyFont(fuente) {
+  if (fuente === 'sistema') document.documentElement.removeAttribute('data-font');
+  else document.documentElement.setAttribute('data-font', fuente);
+  Cache.setMeta({ fuente });
+}
+function wireFontGrid() {
+  const grid = document.getElementById('fontGrid');
+  const marcarActivo = () => {
+    const actual = Cache.getMeta().fuente || 'sistema';
+    grid.querySelectorAll('.theme-swatch').forEach((b) => b.classList.toggle('active', b.dataset.fuente === actual));
+  };
+  grid.querySelectorAll('.theme-swatch').forEach((b) => {
+    b.addEventListener('click', () => { applyFont(b.dataset.fuente); marcarActivo(); });
   });
   marcarActivo();
 }
