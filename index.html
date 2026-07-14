@@ -64,10 +64,14 @@
         <p class="muted" id="cuentaInfo"></p>
         <button id="btnLogout" class="btn btn-secondary full">Cerrar sesión</button>
       </div>
-      <div class="section-block hidden" id="usuariosBlock">
-        <h2>Usuarios de la familia</h2>
-        <div id="usuariosList" class="maestro-list"></div>
-        <button id="btnCrearUsuario" class="btn btn-secondary full">+ Crear usuario nuevo</button>
+      <div class="section-block">
+        <h2>Sumar a alguien de la familia</h2>
+        <button id="btnInvitarQr" class="btn btn-secondary full">📱 Invitar por QR</button>
+        <button id="btnCrearUsuario" class="btn btn-secondary full">+ Crear cuenta directamente</button>
+      </div>
+      <div class="section-block hidden" id="gestionUsuariosBlock">
+        <h2>Gestión de usuarios (admin)</h2>
+        <div id="gestionUsuariosList" class="maestro-list"></div>
       </div>
       <div class="section-block">
         <h2>Apariencia</h2>
@@ -164,6 +168,37 @@
   </div>
 </div>
 
+<!-- ============ REGISTRO POR INVITACIÓN ============ -->
+<div id="inviteScreen" class="login-screen">
+  <div class="login-box">
+    <div class="login-icon">🎟️</div>
+    <h2>Te invitaron a Deudas</h2>
+    <p class="muted">Crea tu cuenta para empezar a registrar deudas con tu familia</p>
+    <div class="form-group">
+      <label>Nombre para mostrar</label>
+      <input type="text" id="inviteNombre">
+    </div>
+    <div class="form-group">
+      <label>Usuario</label>
+      <input type="text" id="inviteUsuario" autocapitalize="none" autocorrect="off">
+    </div>
+    <div class="form-group">
+      <label>Correo (opcional)</label>
+      <input type="email" id="inviteCorreo" autocapitalize="none" autocorrect="off">
+    </div>
+    <div class="form-group">
+      <label>Clave</label>
+      <input type="password" id="inviteClave">
+    </div>
+    <div class="form-group">
+      <label>Confirma tu clave</label>
+      <input type="password" id="inviteClave2">
+    </div>
+    <p id="inviteError" class="lock-error hidden"></p>
+    <button class="btn btn-primary full" id="btnInviteCrear">Crear mi cuenta</button>
+  </div>
+</div>
+
 <!-- ============ BLOQUEO CON PIN / FACE ID ============ -->
 <div id="lockOverlay" class="lock-overlay">
   <div class="lock-box">
@@ -201,6 +236,7 @@
 
 <div id="toast" class="toast hidden"></div>
 
+<script src="js/qrcode.js"></script>
 <script src="js/core.js"></script>
 <script src="js/session.js"></script>
 <script src="js/api.js"></script>

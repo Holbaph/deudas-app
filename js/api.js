@@ -73,15 +73,35 @@ const Api = {
     return this._request('/api/auth/me');
   },
 
-  // Solo admin: crear cuenta (o la primera cuenta admin usando adminSecret de arranque).
-  createUser({ username, password, displayName }, adminSecret) {
-    return this._request('/api/users', { method: 'POST', body: { username, password, displayName }, adminSecret });
+  // Crear cuenta directamente: abierto a cualquier usuario logueado (adminSecret solo
+  // se usa una vez, para la primerísima cuenta admin, sin sesión todavía).
+  createUser({ username, password, displayName, email }, adminSecret) {
+    return this._request('/api/users', { method: 'POST', body: { username, password, displayName, email }, adminSecret });
   },
   updateUser(targetUsername, { newUsername, newPassword, newDisplayName }) {
     return this._request(`/api/users/${encodeURIComponent(targetUsername)}`, { method: 'PATCH', body: { newUsername, newPassword, newDisplayName } });
   },
   listUsers() {
     return this._request('/api/users/list');
+  },
+  // Solo admin.
+  listUsersFull() {
+    return this._request('/api/users');
+  },
+  setUserStatus(targetUsername, active) {
+    return this._request(`/api/users/${encodeURIComponent(targetUsername)}/estado`, { method: 'PATCH', body: { active } });
+  },
+  deleteUser(targetUsername) {
+    return this._request(`/api/users/${encodeURIComponent(targetUsername)}`, { method: 'DELETE' });
+  },
+
+  // Invitaciones: cualquier usuario logueado puede generar una; canjearla no requiere
+  // sesión (es justamente cómo se consigue una).
+  createInvite() {
+    return this._request('/api/invites', { method: 'POST' });
+  },
+  redeemInvite(token, { username, password, displayName, email }) {
+    return this._request(`/api/invites/${token}/redeem`, { method: 'POST', auth: false, body: { username, password, displayName, email } });
   },
 
   listDebts() {

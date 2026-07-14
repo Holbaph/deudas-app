@@ -21,13 +21,25 @@ export default {
       if (pathname === '/api/auth/me' && method === 'GET') return await withAuth(request, env, (u) => handleMe(u, env));
 
       if (pathname === '/api/users' && method === 'POST') return await handleCreateUser(request, env);
+      if (pathname === '/api/users' && method === 'GET') return await withAuth(request, env, (u) => handleListUsersFull(env, u));
       if (pathname === '/api/users/list' && method === 'GET') return await withAuth(request, env, () => handleListUsers(env));
+      {
+        const m = pathname.match(/^\/api\/users\/([^/]+)\/estado$/);
+        if (m && method === 'PATCH') return await withAuth(request, env, (u) => handleSetUserStatus(request, env, u, decodeURIComponent(m[1])));
+      }
       {
         const m = pathname.match(/^\/api\/users\/([^/]+)$/);
         if (m && method === 'PATCH') {
           const targetUsername = decodeURIComponent(m[1]);
           return await withAuth(request, env, (u) => handleUpdateUser(request, env, u, targetUsername));
         }
+        if (m && method === 'DELETE') return await withAuth(request, env, (u) => handleDeleteUser(env, u, decodeURIComponent(m[1])));
+      }
+
+      if (pathname === '/api/invites' && method === 'POST') return await withAuth(request, env, (u) => handleCreateInvite(env, u));
+      {
+        const m = pathname.match(/^\/api\/invites\/([^/]+)\/redeem$/);
+        if (m && method === 'POST') return await handleRedeemInvite(request, env, m[1]);
       }
 
       if (pathname === '/api/debts' && method === 'GET') return await withAuth(request, env, (u) => handleListDebts(u, env));
@@ -59,11 +71,19 @@ export default {
   },
 };
 
+// Chequea el status del usuario en cada request (no solo al firmar el token) para que
+// una desactivación del admin surta efecto de inmediato, incluso con una sesión ya
+// abierta en el celular de la persona bloqueada.
 async function withAuth(request, env, handler) {
   const authHeader = request.headers.get('Authorization') || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
   const payload = token ? await verifyToken(token, env.JWT_SECRET) : null;
   if (!payload || !payload.username) return errorResponse('No autorizado', 401, env);
+
+  const { data: users } = await getJsonFile(env, 'users.json', []);
+  const u = users.find((x) => x.username === payload.username);
+  if (!u || (u.status || 'active') !== 'active') return errorResponse('Tu cuenta está inactiva. Contacta al administrador.', 401, env);
+
   return handler({ username: payload.username, isAdmin: !!payload.isAdmin });
 }
 
@@ -82,6 +102,7 @@ async function handleLogin(request, env) {
   if (!user || !(await verifyPassword(password, user.passwordHash))) {
     return errorResponse('Usuario o clave incorrectos', 401, env);
   }
+  if ((user.status || 'active') !== 'active') return errorResponse('Tu cuenta está inactiva. Contacta al administrador.', 401, env);
 
   const expiresAt = Date.now() + TOKEN_TTL_MS;
   const token = await signToken({ username: user.username, isAdmin: user.isAdmin, exp: expiresAt }, env.JWT_SECRET);
@@ -99,19 +120,23 @@ async function handleMe(authUser, env) {
 }
 
 // ---------- Usuarios ----------
+// Crear usuario directo: abierto a cualquier usuario logueado (no solo admin) — la única
+// excepción es la primerísima cuenta (el admin), que se crea con el secreto de arranque
+// porque todavía no puede existir ninguna sesión.
 async function handleCreateUser(request, env) {
   const body = await request.json().catch(() => ({}));
-  const { username, password, displayName } = body;
+  const { username, password, displayName, email } = body;
   if (!username || !password) return errorResponse('Falta usuario o clave', 400, env);
   if (!/^[a-z0-9_.-]{3,30}$/i.test(username)) {
     return errorResponse('El usuario solo puede tener letras, números, puntos, guiones y guion bajo (3 a 30 caracteres)', 400, env);
   }
   if (String(password).length < 4) return errorResponse('La clave debe tener al menos 4 caracteres', 400, env);
 
-  // Arranque: si aún no existe ningún usuario, este será el admin — se autoriza con el
-  // secreto de arranque en vez de una sesión (todavía no puede existir ninguna).
   const { data: existingUsers } = await getJsonFile(env, 'users.json', []);
+  let createdBy = null;
   if (existingUsers.length === 0) {
+    // Arranque: todavía no existe ningún usuario, este será el admin — se autoriza con el
+    // secreto de arranque en vez de una sesión (que todavía no puede existir).
     const adminSecret = request.headers.get('X-Admin-Secret');
     if (!adminSecret || adminSecret !== env.BOOTSTRAP_ADMIN_SECRET) {
       return errorResponse('Se requiere el secreto de arranque para crear el primer usuario (admin)', 401, env);
@@ -120,14 +145,20 @@ async function handleCreateUser(request, env) {
     const authHeader = request.headers.get('Authorization') || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
     const payload = token ? await verifyToken(token, env.JWT_SECRET) : null;
-    if (!payload || !payload.isAdmin) return errorResponse('Solo el administrador puede crear usuarios', 403, env);
+    if (!payload || !payload.username) return errorResponse('No autorizado', 401, env);
+    const requester = existingUsers.find((u) => u.username === payload.username);
+    if (!requester || (requester.status || 'active') !== 'active') return errorResponse('Tu cuenta está inactiva. Contacta al administrador.', 401, env);
+    createdBy = payload.username;
   }
 
   const passwordHash = await hashPassword(password);
   let created;
   await updateJsonFile(env, 'users.json', (users) => {
     if (users.some((u) => u.username === username)) throw bizError('Ese usuario ya existe', 409);
-    created = { username, passwordHash, displayName: displayName || username, isAdmin: users.length === 0, createdAt: new Date().toISOString() };
+    created = {
+      username, passwordHash, displayName: displayName || username, email: email || null,
+      isAdmin: users.length === 0, status: 'active', createdBy, createdAt: new Date().toISOString(),
+    };
     users.push(created);
   }, `Crear usuario ${username}`);
 
@@ -172,9 +203,116 @@ async function handleUpdateUser(request, env, authUser, targetUsername) {
   return jsonResponse({ user: { username: updatedUser.username, displayName: updatedUser.displayName, isAdmin: updatedUser.isAdmin } }, 200, env);
 }
 
+// Lista liviana para el selector "con quién" al crear una deuda — solo cuentas activas
+// (no tiene sentido asignarle una deuda a alguien bloqueado).
 async function handleListUsers(env) {
   const { data: users } = await getJsonFile(env, 'users.json', []);
-  return jsonResponse({ users: users.map((u) => ({ username: u.username, displayName: u.displayName })) }, 200, env);
+  const activos = users.filter((u) => (u.status || 'active') === 'active');
+  return jsonResponse({ users: activos.map((u) => ({ username: u.username, displayName: u.displayName })) }, 200, env);
+}
+
+// Lista completa para la pantalla de gestión de usuarios del admin.
+async function handleListUsersFull(env, authUser) {
+  if (!authUser.isAdmin) return errorResponse('Solo el administrador puede ver la lista completa de usuarios', 403, env);
+  const { data: users } = await getJsonFile(env, 'users.json', []);
+  return jsonResponse({
+    users: users.map((u) => ({
+      username: u.username, displayName: u.displayName, email: u.email || null,
+      isAdmin: u.isAdmin, status: u.status || 'active', createdBy: u.createdBy || null, createdAt: u.createdAt,
+    })),
+  }, 200, env);
+}
+
+async function handleSetUserStatus(request, env, authUser, targetUsername) {
+  if (!authUser.isAdmin) return errorResponse('Solo el administrador puede activar/inactivar usuarios', 403, env);
+  const body = await request.json().catch(() => ({}));
+  if (typeof body.active !== 'boolean') return errorResponse('Falta indicar el nuevo estado', 400, env);
+
+  let updated;
+  await updateJsonFile(env, 'users.json', (users) => {
+    const u = users.find((x) => x.username === targetUsername);
+    if (!u) throw bizError('Usuario no encontrado', 404);
+    if (u.isAdmin) throw bizError('No se puede inactivar la cuenta admin', 400);
+    u.status = body.active ? 'active' : 'inactive';
+    updated = u;
+  }, `${body.active ? 'Activar' : 'Inactivar'} usuario ${targetUsername}`);
+
+  return jsonResponse({ user: { username: updated.username, status: updated.status } }, 200, env);
+}
+
+async function handleDeleteUser(env, authUser, targetUsername) {
+  if (!authUser.isAdmin) return errorResponse('Solo el administrador puede eliminar usuarios', 403, env);
+  if (targetUsername === authUser.username) return errorResponse('No puedes eliminar tu propia cuenta', 400, env);
+
+  await updateJsonFile(env, 'users.json', (users) => {
+    const idx = users.findIndex((x) => x.username === targetUsername);
+    if (idx < 0) throw bizError('Usuario no encontrado', 404);
+    if (users[idx].isAdmin) throw bizError('No se puede eliminar la cuenta admin', 400);
+    users.splice(idx, 1);
+  }, `Eliminar usuario ${targetUsername}`);
+
+  return jsonResponse({}, 200, env);
+}
+
+// ---------- Invitaciones ----------
+const INVITE_TTL_MS = 48 * 60 * 60 * 1000; // 48 horas, de un solo uso
+
+async function handleCreateInvite(env, authUser) {
+  const token = crypto.randomUUID().replace(/-/g, '');
+  const invite = {
+    token, createdBy: authUser.username, createdAt: new Date().toISOString(),
+    expiresAt: Date.now() + INVITE_TTL_MS, usedAt: null, usedBy: null,
+  };
+  await updateJsonFile(env, 'invites.json', (invites) => { invites.push(invite); }, `Crear invitación de ${authUser.username}`);
+
+  const base = (env.APP_URL || env.ALLOWED_ORIGIN || '').replace(/\/$/, '');
+  return jsonResponse({ token, expiresAt: invite.expiresAt, inviteUrl: `${base}/?invite=${token}` }, 201, env);
+}
+
+async function handleRedeemInvite(request, env, token) {
+  const body = await request.json().catch(() => ({}));
+  const { username, password, displayName, email } = body;
+  if (!username || !password) return errorResponse('Falta usuario o clave', 400, env);
+  if (!/^[a-z0-9_.-]{3,30}$/i.test(username)) {
+    return errorResponse('El usuario solo puede tener letras, números, puntos, guiones y guion bajo (3 a 30 caracteres)', 400, env);
+  }
+  if (String(password).length < 4) return errorResponse('La clave debe tener al menos 4 caracteres', 400, env);
+
+  const passwordHash = await hashPassword(password);
+  let created;
+  await updateJsonFile(env, 'invites.json', (invites) => {
+    const invite = invites.find((i) => i.token === token);
+    if (!invite) throw bizError('Invitación no encontrada', 404);
+    if (invite.usedAt) throw bizError('Esta invitación ya fue usada', 400);
+    if (invite.expiresAt < Date.now()) throw bizError('Esta invitación venció', 400);
+    invite.usedAt = new Date().toISOString();
+    invite.usedBy = username;
+  }, `Canjear invitación ${token}`);
+
+  try {
+    await updateJsonFile(env, 'users.json', (users) => {
+      if (users.some((u) => u.username === username)) throw bizError('Ese usuario ya existe', 409);
+      created = {
+        username, passwordHash, displayName: displayName || username, email: email || null,
+        isAdmin: false, status: 'active', createdBy: 'invite', createdAt: new Date().toISOString(),
+      };
+      users.push(created);
+    }, `Crear usuario ${username} (por invitación)`);
+  } catch (e) {
+    // El usuario ya existía con ese nombre: liberar la invitación para que se pueda reintentar.
+    await updateJsonFile(env, 'invites.json', (invites) => {
+      const invite = invites.find((i) => i.token === token);
+      if (invite) { invite.usedAt = null; invite.usedBy = null; }
+    }, `Liberar invitación ${token} tras error`);
+    throw e;
+  }
+
+  const expiresAt = Date.now() + TOKEN_TTL_MS;
+  const sessionToken = await signToken({ username: created.username, isAdmin: false, exp: expiresAt }, env.JWT_SECRET);
+  return jsonResponse({
+    token: sessionToken, expiresAt,
+    user: { username: created.username, displayName: created.displayName, isAdmin: false },
+  }, 201, env);
 }
 
 // ---------- Deudas ----------

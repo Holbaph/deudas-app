@@ -19,9 +19,16 @@ function boot() {
   applyFont(Cache.getMeta().fuente || 'sistema');
   wireLock();
   wireLogin();
+  wireInviteScreen();
   Api.onUnauthorized = forceLogout;
   Api.onRequestStart = showLoadingOverlay;
   Api.onRequestEnd = hideLoadingOverlay;
+
+  // Si el link trae ?invite=TOKEN, siempre se prioriza el registro por invitación —
+  // incluso si ya había una sesión abierta en este dispositivo (podría ser otro
+  // integrante de la familia usando el mismo celular para sumarse).
+  const inviteToken = new URLSearchParams(location.search).get('invite');
+  if (inviteToken) { showInviteScreen(inviteToken); return; }
 
   if (!Session.isValid()) { showLogin(); return; }
   if (protegida()) mostrarPantallaBloqueo();
@@ -62,6 +69,49 @@ function forceLogout() {
   Session.clear();
   Cache.clearDataOnly();
   showLogin();
+}
+
+// ---------- Registro por invitación (?invite=TOKEN) ----------
+function showInviteScreen(token) {
+  document.getElementById('app').classList.add('hidden');
+  document.getElementById('loginScreen').classList.remove('visible');
+  document.getElementById('inviteScreen').classList.add('visible');
+  document.getElementById('inviteScreen').dataset.token = token;
+}
+function hideInviteScreen() {
+  document.getElementById('inviteScreen').classList.remove('visible');
+  // Limpia el ?invite= de la URL para que un refresh no vuelva a mostrar esta pantalla.
+  const url = new URL(location.href);
+  url.searchParams.delete('invite');
+  history.replaceState(null, '', url.toString());
+}
+function wireInviteScreen() {
+  document.getElementById('btnInviteCrear').addEventListener('click', doRedeemInvite);
+}
+async function doRedeemInvite() {
+  const token = document.getElementById('inviteScreen').dataset.token;
+  const displayName = document.getElementById('inviteNombre').value.trim();
+  const username = document.getElementById('inviteUsuario').value.trim();
+  const email = document.getElementById('inviteCorreo').value.trim();
+  const password = document.getElementById('inviteClave').value;
+  const password2 = document.getElementById('inviteClave2').value;
+  const errEl = document.getElementById('inviteError');
+  errEl.classList.add('hidden');
+
+  if (!username || !password) { errEl.textContent = 'Completa usuario y clave.'; errEl.classList.remove('hidden'); return; }
+  if (password !== password2) { errEl.textContent = 'Las claves no coinciden.'; errEl.classList.remove('hidden'); return; }
+
+  try {
+    const res = await Api.redeemInvite(token, { username, password, displayName, email: email || undefined });
+    Session.set(res);
+    hideInviteScreen();
+    ['inviteNombre', 'inviteUsuario', 'inviteCorreo', 'inviteClave', 'inviteClave2'].forEach((id) => { document.getElementById(id).value = ''; });
+    await maybeOfferLockSetup();
+    startApp();
+  } catch (e) {
+    errEl.textContent = e.message || 'No se pudo crear la cuenta.';
+    errEl.classList.remove('hidden');
+  }
 }
 
 function wireLogin() {
@@ -595,6 +645,7 @@ function showToast(msg) {
 function wireAjustesEstaticos() {
   document.getElementById('btnLogout').addEventListener('click', doLogout);
   document.getElementById('btnCrearUsuario').addEventListener('click', openCrearUsuarioSheet);
+  document.getElementById('btnInvitarQr').addEventListener('click', openInvitarQrSheet);
   wireThemeGrid();
   wireAccentGrid();
   wireBgToneGrid();
@@ -609,27 +660,69 @@ async function doLogout() {
 
 function renderAjustes() {
   const esAdmin = Session.isAdmin();
-  document.getElementById('usuariosBlock').classList.toggle('hidden', !esAdmin);
-  if (esAdmin) {
-    const usuarios = Cache.getUsers();
-    document.getElementById('usuariosList').innerHTML = usuarios.map((u) => `
-      <div class="maestro-row">
-        <span>${Utils.escapeHtml(u.displayName || u.username)} <span class="muted">@${Utils.escapeHtml(u.username)}</span></span>
-        <button class="icon-action" data-editar-usuario="${Utils.escapeHtml(u.username)}">✏️</button>
-      </div>
-    `).join('') || '<div class="empty-state">Sin usuarios</div>';
-    document.getElementById('usuariosList').querySelectorAll('[data-editar-usuario]').forEach((btn) => {
-      btn.addEventListener('click', () => openEditarUsuarioSheet(btn.dataset.editarUsuario));
-    });
-  }
+  document.getElementById('gestionUsuariosBlock').classList.toggle('hidden', !esAdmin);
+  if (esAdmin) renderGestionUsuarios();
   refreshLockUI();
+}
+
+async function renderGestionUsuarios() {
+  const el = document.getElementById('gestionUsuariosList');
+  el.innerHTML = '<div class="empty-state">Cargando…</div>';
+  let usuarios;
+  try { usuarios = (await Api.listUsersFull()).users; }
+  catch (e) { el.innerHTML = '<div class="empty-state">No se pudo cargar la lista de usuarios</div>'; return; }
+
+  el.innerHTML = usuarios.map((u) => `
+    <div class="maestro-row">
+      <span>
+        ${Utils.escapeHtml(u.displayName || u.username)} <span class="muted">@${Utils.escapeHtml(u.username)}</span>
+        ${u.isAdmin ? ' · <b>Admin</b>' : ''}
+        ${u.status === 'inactive' ? ' · <span style="color:var(--red)">Inactivo</span>' : ''}
+      </span>
+      <span class="maestro-actions" style="display:flex;gap:6px">
+        <button class="icon-action" data-editar-usuario="${Utils.escapeHtml(u.username)}">✏️</button>
+        ${!u.isAdmin ? `<button class="icon-action" data-toggle-usuario="${Utils.escapeHtml(u.username)}" data-activo="${u.status !== 'inactive'}">${u.status === 'inactive' ? '✅' : '🚫'}</button>` : ''}
+        ${!u.isAdmin ? `<button class="icon-action" data-eliminar-usuario="${Utils.escapeHtml(u.username)}" style="color:var(--red)">🗑️</button>` : ''}
+      </span>
+    </div>
+  `).join('') || '<div class="empty-state">Sin usuarios</div>';
+
+  el.querySelectorAll('[data-editar-usuario]').forEach((btn) => {
+    btn.addEventListener('click', () => openEditarUsuarioSheet(btn.dataset.editarUsuario));
+  });
+  el.querySelectorAll('[data-toggle-usuario]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const username = btn.dataset.toggleUsuario;
+      const estaActivo = btn.dataset.activo === 'true';
+      try {
+        await Api.setUserStatus(username, !estaActivo);
+        showToast(estaActivo ? 'Usuario inactivado' : 'Usuario activado');
+        await refreshUsers();
+        renderGestionUsuarios();
+      } catch (e) { showToast(e.message || 'No se pudo cambiar el estado'); }
+    });
+  });
+  el.querySelectorAll('[data-eliminar-usuario]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const username = btn.dataset.eliminarUsuario;
+      confirmarBorrar(`¿Eliminar la cuenta de "${username}"? No se puede deshacer.`, async () => {
+        try {
+          await Api.deleteUser(username);
+          showToast('Usuario eliminado');
+          await refreshUsers();
+          renderGestionUsuarios();
+        } catch (e) { showToast(e.message || 'No se pudo eliminar el usuario'); }
+      });
+    });
+  });
 }
 
 function openCrearUsuarioSheet() {
   openSheet(`
-    <h2>Crear usuario nuevo</h2>
+    <h2>Crear cuenta directamente</h2>
     <div class="form-group"><label>Nombre para mostrar</label><input type="text" id="fNuNombre"></div>
     <div class="form-group"><label>Usuario</label><input type="text" id="fNuUsuario" autocapitalize="none" autocorrect="off"></div>
+    <div class="form-group"><label>Correo (opcional)</label><input type="email" id="fNuCorreo" autocapitalize="none" autocorrect="off"></div>
     <div class="form-group"><label>Clave</label><input type="password" id="fNuClave"></div>
     <div class="sheet-actions">
       <button class="btn btn-primary full" id="fNuGuardar">Crear usuario</button>
@@ -639,15 +732,50 @@ function openCrearUsuarioSheet() {
   document.getElementById('fNuGuardar').addEventListener('click', async () => {
     const displayName = document.getElementById('fNuNombre').value.trim();
     const username = document.getElementById('fNuUsuario').value.trim();
+    const email = document.getElementById('fNuCorreo').value.trim();
     const password = document.getElementById('fNuClave').value;
     if (!username || !password) return showToast('Completa usuario y clave');
     try {
-      await Api.createUser({ username, password, displayName });
+      await Api.createUser({ username, password, displayName, email: email || undefined });
       closeSheet();
       showToast('Usuario creado');
       await refreshUsers();
       renderAjustes();
     } catch (e) { showToast(e.message || 'No se pudo crear el usuario'); }
+  });
+}
+
+function openInvitarQrSheet() {
+  openSheet(`
+    <h2>Invitar por QR</h2>
+    <p class="muted">Generando invitación…</p>
+  `);
+  Api.createInvite().then((res) => {
+    const qr = qrcode(0, 'M');
+    qr.addData(res.inviteUrl);
+    qr.make();
+    const horas = Math.round((res.expiresAt - Date.now()) / 3600000);
+    openSheet(`
+      <h2>Invitar por QR</h2>
+      <p class="muted">Que la otra persona escanee este código con la cámara de su celular, o comparte el link. Vence en ${horas}h o al usarse una vez.</p>
+      <div id="inviteQrBox" style="background:#fff;border-radius:12px;padding:16px;margin:14px 0">${qr.createSvgTag({ scalable: true, margin: 2 })}</div>
+      <div class="form-group"><input type="text" id="fInviteLink" value="${Utils.escapeHtml(res.inviteUrl)}" readonly></div>
+      <div class="sheet-actions">
+        <button class="btn btn-secondary full" id="fInviteCopiar">Copiar link</button>
+        <button class="btn btn-secondary full" onclick="closeSheet()">Cerrar</button>
+      </div>
+    `);
+    document.getElementById('inviteQrBox').querySelector('svg').style.cssText = 'width:100%;height:auto;display:block';
+    document.getElementById('fInviteCopiar').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(res.inviteUrl); showToast('Link copiado'); }
+      catch (e) { document.getElementById('fInviteLink').select(); showToast('Selecciona y copia el link'); }
+    });
+  }).catch((e) => {
+    openSheet(`
+      <h2>Invitar por QR</h2>
+      <p class="muted">${Utils.escapeHtml(e.message || 'No se pudo generar la invitación')}</p>
+      <div class="sheet-actions"><button class="btn btn-secondary full" onclick="closeSheet()">Cerrar</button></div>
+    `);
   });
 }
 
