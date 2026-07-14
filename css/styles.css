@@ -50,6 +50,9 @@
 :root[data-accent="borgona"] { --accent: #b8394f; --accent-soft: rgba(184,57,79,0.16); --accent-shadow: rgba(184,57,79,0.4); }
 :root[data-accent="celeste"] { --accent: #32ade6; --accent-soft: rgba(50,173,230,0.16); --accent-shadow: rgba(50,173,230,0.4); }
 :root[data-accent="ambar"] { --accent: #d1922f; --accent-soft: rgba(209,146,47,0.16); --accent-shadow: rgba(209,146,47,0.4); }
+:root[data-accent="rosa"] { --accent: #e0567f; --accent-soft: rgba(224,86,127,0.16); --accent-shadow: rgba(224,86,127,0.4); }
+:root[data-accent="naranjo"] { --accent: #ff7a45; --accent-soft: rgba(255,122,69,0.16); --accent-shadow: rgba(255,122,69,0.4); }
+:root[data-accent="lila"] { --accent: #9b6fd4; --accent-soft: rgba(155,111,212,0.16); --accent-shadow: rgba(155,111,212,0.4); }
 
 /* ---------- Tono de fondo (independiente del acento y de claro/oscuro) ---------- */
 :root[data-bgtone="grafito"] { --bg: #eceff1; --bg-elevated: #ffffff; --border: rgba(60,66,74,0.16); }
