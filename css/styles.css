@@ -11,6 +11,8 @@
   --orange: #ff9500;
   --purple: #af52de;
   --shadow: 0 1px 2px rgba(0,0,0,0.06), 0 4px 12px rgba(0,0,0,0.05);
+  --accent-soft: rgba(10,132,255,0.14);
+  --accent-shadow: rgba(10,132,255,0.4);
   --safe-top: env(safe-area-inset-top, 0px);
   /* Extra a propósito por encima del safe-area real: en standalone (app instalada en el
      iPhone, sin la barra de Safari) los controles quedan más cómodos de tocar si no
@@ -39,6 +41,14 @@
   --border: rgba(255, 255, 255, 0.12); --accent: #0a84ff;
   --shadow: 0 1px 2px rgba(0,0,0,0.3), 0 4px 16px rgba(0,0,0,0.4);
 }
+
+/* ---------- Color de acento (independiente de claro/oscuro) ---------- */
+:root[data-accent="azul"] { --accent: #0a84ff; --accent-soft: rgba(10,132,255,0.14); --accent-shadow: rgba(10,132,255,0.4); }
+:root[data-accent="grafito"] { --accent: #6e7684; --accent-soft: rgba(110,118,132,0.18); --accent-shadow: rgba(110,118,132,0.4); }
+:root[data-accent="verde"] { --accent: #2f9e63; --accent-soft: rgba(47,158,99,0.16); --accent-shadow: rgba(47,158,99,0.4); }
+:root[data-accent="borgona"] { --accent: #b8394f; --accent-soft: rgba(184,57,79,0.16); --accent-shadow: rgba(184,57,79,0.4); }
+:root[data-accent="celeste"] { --accent: #32ade6; --accent-soft: rgba(50,173,230,0.16); --accent-shadow: rgba(50,173,230,0.4); }
+:root[data-accent="ambar"] { --accent: #d1922f; --accent-soft: rgba(209,146,47,0.16); --accent-shadow: rgba(209,146,47,0.4); }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
@@ -158,7 +168,7 @@ main#views {
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background: rgba(10,132,255,0.12);
+  background: var(--accent-soft);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -285,7 +295,7 @@ main#views {
   color: white;
   font-size: 28px;
   border: none;
-  box-shadow: 0 4px 16px rgba(10,132,255,0.4);
+  box-shadow: 0 4px 16px var(--accent-shadow);
   cursor: pointer;
   z-index: 9;
   display: flex;
@@ -347,6 +357,21 @@ main#views {
 }
 .form-group textarea { resize: vertical; min-height: 60px; }
 .sheet-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+
+.segmented { display: flex; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
+.segmented-btn {
+  flex: 1;
+  padding: 11px 8px;
+  border: none;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.segmented-btn + .segmented-btn { border-left: 1px solid var(--border); }
+.segmented-btn.active { background: var(--accent); color: white; }
 
 .btn {
   display: block;

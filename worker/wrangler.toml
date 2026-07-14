@@ -9,7 +9,7 @@ GITHUB_REPO = "deudas-data"
 GITHUB_BRANCH = "main"
 # Origen exacto del frontend (GitHub Pages), para restringir CORS. Ej:
 # "https://tu-usuario-github.github.io"
-ALLOWED_ORIGIN = "https://tu-usuario-github.github.io"
+ALLOWED_ORIGIN = "https://holbaph.github.io"
 
 # Secretos (NO van acá — se configuran con `wrangler secret put NOMBRE`, ver README.md):
 #   GITHUB_TOKEN            token de GitHub con permiso de escritura sobre GITHUB_REPO

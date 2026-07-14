@@ -164,6 +164,7 @@ async function handleUpdateUser(request, env, authUser, targetUsername) {
       debts.forEach((d) => {
         if (d.creator === oldUsername) d.creator = newUsername;
         if (d.assignee === oldUsername) d.assignee = newUsername;
+        if (d.recordedBy === oldUsername) d.recordedBy = newUsername;
       });
     }, `Renombrar ${oldUsername} -> ${newUsername} en deudas`);
   }
@@ -185,15 +186,21 @@ async function handleListDebts(authUser, env) {
 
 async function handleCreateDebt(request, env, authUser) {
   const body = await request.json().catch(() => ({}));
-  const { description, amount, assignee, proofImage } = body;
+  const { description, amount, counterparty, role, proofImage } = body;
   if (!description || typeof description !== 'string' || !description.trim()) return errorResponse('Falta descripción', 400, env);
   const amountNum = Number(amount);
   if (!amountNum || amountNum <= 0) return errorResponse('Monto inválido', 400, env);
-  if (!assignee) return errorResponse('Falta el usuario asignado', 400, env);
-  if (assignee === authUser.username) return errorResponse('No puedes asignarte una deuda a ti mismo', 400, env);
+  if (!counterparty) return errorResponse('Falta el otro usuario', 400, env);
+  if (counterparty === authUser.username) return errorResponse('No puedes elegirte a ti mismo', 400, env);
+  if (role !== 'acreedor' && role !== 'deudor') return errorResponse('Falta indicar quién le presta a quién', 400, env);
 
   const { data: users } = await getJsonFile(env, 'users.json', []);
-  if (!users.some((u) => u.username === assignee)) return errorResponse('El usuario asignado no existe', 400, env);
+  if (!users.some((u) => u.username === counterparty)) return errorResponse('Ese usuario no existe', 400, env);
+
+  // "acreedor": yo presté, el otro me debe (creator = yo, assignee = el otro).
+  // "deudor": yo debo, el otro me prestó (creator = el otro, assignee = yo).
+  const creator = role === 'deudor' ? counterparty : authUser.username;
+  const assignee = role === 'deudor' ? authUser.username : counterparty;
 
   const id = crypto.randomUUID();
   let proofImageRef = null;
@@ -204,7 +211,7 @@ async function handleCreateDebt(request, env, authUser) {
 
   const debt = {
     id, description: description.trim(), amount: amountNum,
-    creator: authUser.username, assignee,
+    creator, assignee, recordedBy: authUser.username,
     createdAt: new Date().toISOString(),
     proofImage: proofImageRef,
     status: 'pending', paidAt: null, voucherImage: null, seenByAssignee: false,
@@ -220,7 +227,7 @@ async function handleUpdateDebt(request, env, authUser, debtId) {
   await updateJsonFile(env, 'debts.json', (debts) => {
     const d = debts.find((x) => x.id === debtId);
     if (!d) throw bizError('Deuda no encontrada', 404);
-    if (d.creator !== authUser.username) throw bizError('Solo quien creó la deuda puede editarla', 403);
+    if (d.recordedBy !== authUser.username) throw bizError('Solo quien registró la deuda puede editarla', 403);
     if (d.status !== 'pending') throw bizError('Ya no se puede editar una deuda saldada', 400);
     if (body.description && String(body.description).trim()) d.description = String(body.description).trim();
     if (body.amount !== undefined) {
@@ -239,7 +246,7 @@ async function handleDeleteDebt(env, authUser, debtId) {
     const idx = debts.findIndex((x) => x.id === debtId);
     if (idx < 0) throw bizError('Deuda no encontrada', 404);
     const d = debts[idx];
-    if (d.creator !== authUser.username) throw bizError('Solo quien creó la deuda puede cancelarla', 403);
+    if (d.recordedBy !== authUser.username) throw bizError('Solo quien registró la deuda puede cancelarla', 403);
     if (d.status !== 'pending') throw bizError('Ya no se puede cancelar una deuda saldada', 400);
     removed = d;
     debts.splice(idx, 1);

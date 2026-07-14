@@ -14,6 +14,7 @@ function protegida() {
 
 function boot() {
   applyTheme(Cache.getMeta().tema || 'auto');
+  applyAccent(Cache.getMeta().acento || 'azul');
   wireLock();
   wireLogin();
   Api.onUnauthorized = forceLogout;
@@ -260,7 +261,7 @@ async function abrirDetalleDeuda(debtId) {
   const usuarios = Cache.getUsers();
   const nombreDe = (u) => (usuarios.find((x) => x.username === u) || {}).displayName || u;
   const soyAsignado = d.assignee === me;
-  const soyCreador = d.creator === me;
+  const soyQuienRegistro = d.recordedBy === me;
 
   openSheet(`
     <h2>${Utils.escapeHtml(d.description)}</h2>
@@ -273,8 +274,8 @@ async function abrirDetalleDeuda(debtId) {
     ` : ''}
     <div class="sheet-actions" style="margin-top:16px">
       ${d.status === 'pending' && soyAsignado ? '<button class="btn btn-primary full" id="fMarcarPagada">Marcar como pagada</button>' : ''}
-      ${d.status === 'pending' && soyCreador ? '<button class="btn btn-secondary full" id="fEditarDeuda">Editar</button>' : ''}
-      ${d.status === 'pending' && soyCreador ? '<button class="btn btn-danger full" id="fCancelarDeuda">Cancelar deuda</button>' : ''}
+      ${d.status === 'pending' && soyQuienRegistro ? '<button class="btn btn-secondary full" id="fEditarDeuda">Editar</button>' : ''}
+      ${d.status === 'pending' && soyQuienRegistro ? '<button class="btn btn-danger full" id="fCancelarDeuda">Cancelar deuda</button>' : ''}
       <button class="btn btn-secondary full" onclick="closeSheet()">Cerrar</button>
     </div>
   `);
@@ -345,25 +346,34 @@ function confirmarBorrar(mensaje, onConfirm) {
 
 // ---------- Crear deuda ----------
 let nuevaDeudaFoto = null; // { file } pendiente de subir, elegido antes de guardar
+let nuevaDeudaRol = 'acreedor'; // 'acreedor' = le presté (me deben) · 'deudor' = le debo
 
 function openCrearDeudaSheet() {
   nuevaDeudaFoto = null;
+  nuevaDeudaRol = 'acreedor';
   const usuarios = Cache.getUsers().filter((u) => u.username !== Session.username());
   if (!usuarios.length) {
     openSheet(`
       <h2>Nueva deuda</h2>
-      <p class="muted">Todavía no hay otro usuario en la app a quien asignarle una deuda. Pídele al administrador que cree una cuenta en Ajustes.</p>
+      <p class="muted">Todavía no hay otro usuario en la app con quien registrar una deuda. Pídele al administrador que cree una cuenta en Ajustes.</p>
       <div class="sheet-actions"><button class="btn btn-secondary full" onclick="closeSheet()">Cerrar</button></div>
     `);
     return;
   }
   openSheet(`
     <h2>Nueva deuda</h2>
+    <div class="form-group">
+      <label>Tipo de registro</label>
+      <div class="segmented" id="fDRolGroup">
+        <button type="button" class="segmented-btn active" data-rol="acreedor">Le presté (me deben)</button>
+        <button type="button" class="segmented-btn" data-rol="deudor">Le debo</button>
+      </div>
+    </div>
     <div class="form-group"><label>Descripción</label><input type="text" id="fDDesc" placeholder="Ej: Compra supermercado"></div>
     <div class="form-group"><label>Monto</label><input type="number" id="fDMonto" inputmode="numeric" placeholder="0"></div>
     <div class="form-group">
-      <label>Asignar a</label>
-      <select id="fDAsignado">${usuarios.map((u) => `<option value="${Utils.escapeHtml(u.username)}">${Utils.escapeHtml(u.displayName || u.username)}</option>`).join('')}</select>
+      <label>Con quién</label>
+      <select id="fDContraparte">${usuarios.map((u) => `<option value="${Utils.escapeHtml(u.username)}">${Utils.escapeHtml(u.displayName || u.username)}</option>`).join('')}</select>
     </div>
     <div class="form-group">
       <label>Foto de comprobante (opcional)</label>
@@ -376,6 +386,12 @@ function openCrearDeudaSheet() {
       <button class="btn btn-secondary full" onclick="closeSheet()">Cancelar</button>
     </div>
   `);
+  document.getElementById('fDRolGroup').querySelectorAll('.segmented-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      nuevaDeudaRol = btn.dataset.rol;
+      document.getElementById('fDRolGroup').querySelectorAll('.segmented-btn').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
   document.getElementById('fDFotoBtn').addEventListener('click', () => document.getElementById('fDFotoInput').click());
   document.getElementById('fDFotoInput').addEventListener('change', (e) => {
     const file = e.target.files[0];
@@ -387,10 +403,10 @@ function openCrearDeudaSheet() {
 async function crearDeuda() {
   const description = document.getElementById('fDDesc').value.trim();
   const amount = Number(document.getElementById('fDMonto').value);
-  const assignee = document.getElementById('fDAsignado').value;
+  const counterparty = document.getElementById('fDContraparte').value;
   if (!description) return showToast('Escribe una descripción');
   if (!amount || amount <= 0) return showToast('Ingresa un monto válido');
-  if (!assignee) return showToast('Elige a quién asignarle la deuda');
+  if (!counterparty) return showToast('Elige con quién es la deuda');
 
   let proofImage;
   try {
@@ -399,7 +415,7 @@ async function crearDeuda() {
       const dataBase64 = await Photos.blobToBase64(compressed);
       proofImage = { filename: nuevaDeudaFoto.name || 'comprobante.jpg', mimeType: 'image/jpeg', dataBase64 };
     }
-    const res = await Api.createDebt({ description, amount, assignee, proofImage });
+    const res = await Api.createDebt({ description, amount, counterparty, role: nuevaDeudaRol, proofImage });
     if (nuevaDeudaFoto && res.debt.proofImage) {
       const compressed = await Photos.compress(nuevaDeudaFoto);
       await Photos.cacheBlob(res.debt.proofImage.id, compressed);
@@ -534,6 +550,7 @@ function wireAjustesEstaticos() {
   document.getElementById('btnLogout').addEventListener('click', doLogout);
   document.getElementById('btnCrearUsuario').addEventListener('click', openCrearUsuarioSheet);
   wireThemeGrid();
+  wireAccentGrid();
   wireLockButtons();
 }
 
@@ -631,6 +648,22 @@ function wireThemeGrid() {
   };
   grid.querySelectorAll('.theme-swatch').forEach((b) => {
     b.addEventListener('click', () => { applyTheme(b.dataset.tema); marcarActivo(); });
+  });
+  marcarActivo();
+}
+
+function applyAccent(acento) {
+  document.documentElement.setAttribute('data-accent', acento);
+  Cache.setMeta({ acento });
+}
+function wireAccentGrid() {
+  const grid = document.getElementById('accentGrid');
+  const marcarActivo = () => {
+    const actual = Cache.getMeta().acento || 'azul';
+    grid.querySelectorAll('.theme-swatch').forEach((b) => b.classList.toggle('active', b.dataset.acento === actual));
+  };
+  grid.querySelectorAll('.theme-swatch').forEach((b) => {
+    b.addEventListener('click', () => { applyAccent(b.dataset.acento); marcarActivo(); });
   });
   marcarActivo();
 }

@@ -87,8 +87,8 @@ const Api = {
   listDebts() {
     return this._request('/api/debts');
   },
-  createDebt({ description, amount, assignee, proofImage }) {
-    return this._request('/api/debts', { method: 'POST', body: { description, amount, assignee, proofImage } });
+  createDebt({ description, amount, counterparty, role, proofImage }) {
+    return this._request('/api/debts', { method: 'POST', body: { description, amount, counterparty, role, proofImage } });
   },
   updateDebt(debtId, { description, amount }) {
     return this._request(`/api/debts/${debtId}`, { method: 'PATCH', body: { description, amount } });

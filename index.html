@@ -22,6 +22,7 @@
     var meta = localStorage.getItem('dd_meta_v1');
     var m = meta ? JSON.parse(meta) : null;
     if (m && m.tema && m.tema !== 'auto') document.documentElement.setAttribute('data-theme', m.tema);
+    document.documentElement.setAttribute('data-accent', (m && m.acento) || 'azul');
   } catch (e) {}
 })();
 </script>
@@ -72,6 +73,17 @@
           <button class="theme-swatch" data-tema="auto"><span class="swatch-dot swatch-auto"></span>Automático</button>
           <button class="theme-swatch" data-tema="light"><span class="swatch-dot swatch-light"></span>Claro</button>
           <button class="theme-swatch" data-tema="dark"><span class="swatch-dot swatch-dark"></span>Oscuro</button>
+        </div>
+      </div>
+      <div class="section-block">
+        <h2>Color de acento</h2>
+        <div class="theme-grid" id="accentGrid">
+          <button class="theme-swatch" data-acento="azul"><span class="swatch-dot" style="background:#0a84ff"></span>Azul</button>
+          <button class="theme-swatch" data-acento="grafito"><span class="swatch-dot" style="background:#6e7684"></span>Grafito</button>
+          <button class="theme-swatch" data-acento="verde"><span class="swatch-dot" style="background:#2f9e63"></span>Verde</button>
+          <button class="theme-swatch" data-acento="borgona"><span class="swatch-dot" style="background:#b8394f"></span>Borgoña</button>
+          <button class="theme-swatch" data-acento="celeste"><span class="swatch-dot" style="background:#32ade6"></span>Celeste</button>
+          <button class="theme-swatch" data-acento="ambar"><span class="swatch-dot" style="background:#d1922f"></span>Ámbar</button>
         </div>
       </div>
       <div class="section-block">
