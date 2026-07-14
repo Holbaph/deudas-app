@@ -20,6 +20,8 @@ function boot() {
   wireLock();
   wireLogin();
   wireInviteScreen();
+  addPasswordToggles(document.getElementById('loginScreen'));
+  addPasswordToggles(document.getElementById('inviteScreen'));
   Api.onUnauthorized = forceLogout;
   Api.onRequestStart = showLoadingOverlay;
   Api.onRequestEnd = hideLoadingOverlay;
@@ -703,6 +705,31 @@ function wireSheetOverlay() {
 function openSheet(html) {
   document.getElementById('sheetContent').innerHTML = html;
   document.getElementById('sheetOverlay').classList.remove('hidden');
+  addPasswordToggles(document.getElementById('sheetContent'));
+}
+
+// ---------- Ojito de "mostrar clave" en cualquier input de contraseña ----------
+function addPasswordToggles(root) {
+  (root || document).querySelectorAll('input[type="password"]').forEach((input) => {
+    if (input.dataset.toggleWired) return;
+    input.dataset.toggleWired = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'password-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'password-toggle';
+    btn.setAttribute('aria-label', 'Mostrar clave');
+    btn.textContent = '👁';
+    btn.addEventListener('click', () => {
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      btn.textContent = showing ? '👁' : '🙈';
+      btn.setAttribute('aria-label', showing ? 'Mostrar clave' : 'Ocultar clave');
+    });
+    wrap.appendChild(btn);
+  });
 }
 function closeSheet() {
   document.getElementById('sheetOverlay').classList.add('hidden');

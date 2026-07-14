@@ -416,6 +416,22 @@ main#views {
 .segmented-btn + .segmented-btn { border-left: 1px solid var(--border); }
 .segmented-btn.active { background: var(--accent); color: white; }
 
+.password-wrap { position: relative; }
+.password-wrap input { padding-right: 42px !important; }
+.password-toggle {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  font-size: 17px;
+  cursor: pointer;
+  padding: 8px 10px;
+  color: var(--text-muted);
+  line-height: 1;
+}
+
 .btn {
   display: block;
   text-align: center;
